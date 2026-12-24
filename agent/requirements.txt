@@ -1,0 +1,3 @@
+# Keep this aligned with the MaaFramework version used by the client/MPE.
+# MPE Desktop 2.2.2 currently ships MaaFramework 6.1.0-rc.1.
+maafw==6.1.0rc1

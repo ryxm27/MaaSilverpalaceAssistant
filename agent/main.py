@@ -1,10 +1,18 @@
 import sys
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
+
 from maa.agent.agent_server import AgentServer
 from maa.toolkit import Toolkit
 
 import my_action
 import my_reco
+from gambit.actions import register_agent_actions
+
+register_agent_actions()
 
 
 def main():

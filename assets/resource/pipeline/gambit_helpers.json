@@ -1,0 +1,25 @@
+{
+    "GambitOcrHelper": {
+        "recognition": "OCR",
+        "expected": [],
+        "roi": [
+            0,
+            0,
+            0,
+            0
+        ],
+        "threshold": 0.3,
+        "only_rec": false
+    },
+    "GambitTemplateHelper": {
+        "recognition": "TemplateMatch",
+        "template": "gambit/suits/center_moon.png",
+        "roi": [
+            0,
+            0,
+            0,
+            0
+        ],
+        "threshold": 0.0
+    }
+}

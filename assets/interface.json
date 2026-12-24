@@ -1,38 +1,31 @@
 {
-    // 本文件主要定义了通用 UI 的行为和显示内容
-    // 可参考文档和示例添加更多您需要的功能
-    // 文档：https://maafw.xyz/docs/3.3-ProjectInterfaceV2
-    // 示例：https://github.com/MaaXYZ/MaaFramework/blob/main/sample/interface.json
     "interface_version": 2,
-    "name": "MaaXXX",
-    "description": "这是一个使用 MaaFramework 创建的新项目。",
-    "contact": "QQ群: 123456789",
+    "name": "MaaSilverpalaceAssistant",
+    "label": "白银之城小助手",
+    "description": "《白银之城》红藤秘弈自动化助手。",
+    "contact": "https://github.com/ryxm27/MaaSilverpalaceAssistant/issues",
     "license": "MIT",
-    "welcome": "首次使用！欢迎使用 MAA!",
-    // 填写项目地址和版本号可实现自动更新功能
-    "github": "https://github.com/MaaXYZ/MaaPracticeBoilerplate",
-    "version": "1.0.0",
-    // Mirror酱为第三方分发服务，新项目默认关闭
-    // 若有需要请联系 Mirror酱 开通，直接自行开启是无法使用的
-    // "mirrorchyan_rid": "MaaXXX",
-    // "mirrorchyan_multiplatform": true,
+    "welcome": "使用前请将《白银之城》以窗口化 1920×1080 启动，并停留在「红藤秘弈」界面。",
+    "github": "https://github.com/ryxm27/MaaSilverpalaceAssistant",
+    "version": "0.1.0",
+    "agent": {
+        "child_exec": "python",
+        "child_args": [
+            "./agent/main.py"
+        ]
+    },
     "controller": [
-        {
-            "name": "安卓端",
-            "type": "Adb",
-            "display_short_side": 720 // 默认缩放分辨率的短边长度
-        },
         {
             "name": "桌面端",
             "type": "Win32",
+            "display_short_side": 720,
+            "permission_required": true,
             "win32": {
-                "class_regex": ".*",
-                "window_regex": "Visual Studio",
-                // 截图及控制方式，请根据项目实际情况修改
-                // 文档: https://maafw.xyz/docs/2.4-ControlMethods
-                "screencap": "PrintWindow", // 截图方式
-                "mouse": "PostMessageWithCursorPos", // 鼠标控制方式
-                "keyboard": "PostMessageWithCursorPos" // 键盘控制方式
+                "class_regex": "UnrealWindow",
+                "window_regex": "SilverPalace",
+                "screencap": "PrintWindow",
+                "mouse": "Seize",
+                "keyboard": "Seize"
             }
         }
     ],
@@ -42,64 +35,262 @@
             "path": [
                 "./resource"
             ]
-        },
-        {
-            "name": "B 服",
-            "path": [
-                "./resource"
-                // "./resource_bilibili"
-            ]
         }
     ],
-    // 可选的 agent 示例
-    // "agent": {
-    //     "child_exec": "python",
-    //     "child_args": [
-    //         "./agent/main.py"
-    //     ]
-    // },
     "task": [
         {
-            "name": "普通任务",
-            "entry": "MyTask1"
-        },
-        {
-            "name": "选项任务",
-            "entry": "MyTask2",
+            "name": "红藤秘弈",
+            "label": "红藤秘弈",
+            "entry": "GambitEntry",
+            "description": "进入指定难度并自动完成整局：自动出牌/弃牌、按「知情者 > 拉格」购买、处理回合报幕；难度 IV 及以上可选择结算或进入红藤尽头；整局结束后按配置领取竞秘奖励，并可按配置连续执行指定局数。",
             "option": [
-                "任务选项1"
+                "难度",
+                "红藤尽头",
+                "局数",
+                "竞秘奖励"
             ]
-        },
-        {
-            "name": "参数任务",
-            "entry": "MyTask3",
-            "option": [
-                "任务选项1"
-            ],
-            "pipeline_override": {}
-        },
-        {
-            "name": "自定义识别与动作示例",
-            "entry": "FindSmallestNumber"
         }
     ],
     "option": {
-        "任务选项1": {
+        "难度": {
             "type": "select",
+            "label": "难度",
+            "description": "选择红藤秘弈的关卡难度。",
+            "default_case": "难度 II",
             "cases": [
                 {
-                    "name": "文本1",
+                    "name": "难度 I",
                     "pipeline_override": {
-                        "OcrTask": {
-                            "text": "文本1"
+                        "GambitSelectDifficulty": {
+                            "target": [
+                                95,
+                                122
+                            ]
+                        },
+                        "GambitConfirmDifficulty": {
+                            "expected": "难度\\s*(?:Ⅰ|I(?![IV])|1(?![0-9V]))"
                         }
                     }
                 },
                 {
-                    "name": "文本2",
+                    "name": "难度 II",
                     "pipeline_override": {
-                        "OcrTask": {
-                            "text": "文本2"
+                        "GambitSelectDifficulty": {
+                            "target": [
+                                95,
+                                194
+                            ]
+                        },
+                        "GambitConfirmDifficulty": {
+                            "expected": "难度\\s*(?:Ⅱ|II(?![IV])|11(?![0-9])|2(?![0-9]))"
+                        }
+                    }
+                },
+                {
+                    "name": "难度 III",
+                    "pipeline_override": {
+                        "GambitSelectDifficulty": {
+                            "target": [
+                                95,
+                                266
+                            ]
+                        },
+                        "GambitConfirmDifficulty": {
+                            "expected": "难度\\s*(?:Ⅲ|III|111(?![0-9])|3(?![0-9]))"
+                        }
+                    }
+                },
+                {
+                    "name": "难度 IV",
+                    "pipeline_override": {
+                        "GambitSelectDifficulty": {
+                            "target": [
+                                95,
+                                338
+                            ]
+                        },
+                        "GambitConfirmDifficulty": {
+                            "expected": "难度\\s*(?:Ⅳ|IV|1V|4(?![0-9]))"
+                        }
+                    }
+                },
+                {
+                    "name": "难度 V",
+                    "pipeline_override": {
+                        "GambitSelectDifficulty": {
+                            "target": [
+                                95,
+                                410
+                            ]
+                        },
+                        "GambitConfirmDifficulty": {
+                            "expected": "难度\\s*(?:Ⅴ|V(?![I1])|5(?![0-9]))"
+                        }
+                    }
+                },
+                {
+                    "name": "难度 VI",
+                    "pipeline_override": {
+                        "GambitSelectDifficulty": {
+                            "target": [
+                                95,
+                                482
+                            ]
+                        },
+                        "GambitConfirmDifficulty": {
+                            "expected": "难度\\s*(?:Ⅵ|VI(?![I])|V1(?![0-9])|6(?![0-9]))"
+                        }
+                    }
+                },
+                {
+                    "name": "难度 VII",
+                    "pipeline_override": {
+                        "GambitSelectDifficulty": {
+                            "target": [
+                                95,
+                                554
+                            ]
+                        },
+                        "GambitConfirmDifficulty": {
+                            "expected": "难度\\s*(?:Ⅶ|VII(?![I])|V11(?![0-9])|7(?![0-9]))"
+                        }
+                    }
+                },
+                {
+                    "name": "难度 VIII",
+                    "pipeline_override": {
+                        "GambitSelectDifficulty": {
+                            "target": [
+                                95,
+                                626
+                            ]
+                        },
+                        "GambitConfirmDifficulty": {
+                            "expected": "难度\\s*(?:Ⅷ|VIII|V111|8(?![0-9]))"
+                        }
+                    }
+                }
+            ]
+        },
+        "红藤尽头": {
+            "type": "select",
+            "label": "红藤尽头",
+            "description": "难度 IV 及以上，常规回合结束后可以选择继续游玩红藤尽头。选择「不游玩」会点击结算，选择「游玩红藤尽头」会进入加时回合。",
+            "default_case": "不游玩（结算）",
+            "cases": [
+                {
+                    "name": "不游玩（结算）",
+                    "pipeline_override": {
+                        "GambitOvertimeChoice": {
+                            "custom_action_param": {
+                                "play": false
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "游玩红藤尽头",
+                    "pipeline_override": {
+                        "GambitOvertimeChoice": {
+                            "custom_action_param": {
+                                "play": true
+                            }
+                        }
+                    }
+                }
+            ]
+        },
+        "局数": {
+            "type": "select",
+            "label": "游玩局数",
+            "description": "本次任务连续完成的整局数量；选择「单局后停止」时，打完整局、处理奖励后停止。",
+            "default_case": "单局后停止",
+            "cases": [
+                {
+                    "name": "单局后停止",
+                    "pipeline_override": {
+                        "GambitRunLimitOption": {
+                            "custom_action_param": {
+                                "max_runs": 1
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "连续 2 局",
+                    "pipeline_override": {
+                        "GambitRunLimitOption": {
+                            "custom_action_param": {
+                                "max_runs": 2
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "连续 3 局",
+                    "pipeline_override": {
+                        "GambitRunLimitOption": {
+                            "custom_action_param": {
+                                "max_runs": 3
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "连续 5 局",
+                    "pipeline_override": {
+                        "GambitRunLimitOption": {
+                            "custom_action_param": {
+                                "max_runs": 5
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "连续 10 局",
+                    "pipeline_override": {
+                        "GambitRunLimitOption": {
+                            "custom_action_param": {
+                                "max_runs": 10
+                            }
+                        }
+                    }
+                }
+            ]
+        },
+        "竞秘奖励": {
+            "type": "select",
+            "label": "竞秘奖励",
+            "description": "整局成功后自动领取竞秘奖励的策略；失败局不会领取。领取会消耗空闲行程，余额不足时自动跳过。",
+            "default_case": "每次领取 1 份",
+            "cases": [
+                {
+                    "name": "不领取",
+                    "pipeline_override": {
+                        "GambitRewardOption": {
+                            "custom_action_param": {
+                                "mode": "none"
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "每次领取 1 份",
+                    "pipeline_override": {
+                        "GambitRewardOption": {
+                            "custom_action_param": {
+                                "mode": "one"
+                            }
+                        }
+                    }
+                },
+                {
+                    "name": "全部领取",
+                    "pipeline_override": {
+                        "GambitRewardOption": {
+                            "custom_action_param": {
+                                "mode": "max"
+                            }
                         }
                     }
                 }

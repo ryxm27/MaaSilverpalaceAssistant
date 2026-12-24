@@ -1,0 +1,205 @@
+{
+    "GambitEntry": {
+        "next": [
+            "GambitRunStarted",
+            "GambitRunResult",
+            "GambitReward",
+            "GambitOvertimeChoice",
+            "GambitRoundSuccess",
+            "GambitShop",
+            "GambitSelectDifficulty",
+            "GambitClickChallenge"
+        ],
+        "timeout": 15000
+    },
+    "GambitClickChallenge": {
+        "recognition": "OCR",
+        "expected": "^挑战$",
+        "action": "Click",
+        "pre_delay": 200,
+        "post_delay": 800,
+        "next": [
+            "GambitSelectDifficulty"
+        ],
+        "timeout": 15000
+    },
+    "GambitSelectDifficulty": {
+        "recognition": "OCR",
+        "expected": "^关卡选择$",
+        "action": "Click",
+        "target": [
+            95,
+            122
+        ],
+        "pre_delay": 200,
+        "post_delay": 800,
+        "next": [
+            "GambitConfirmDifficulty"
+        ],
+        "timeout": 15000
+    },
+    "GambitConfirmDifficulty": {
+        "recognition": "OCR",
+        "expected": "难度\\s*(?:Ⅰ|I(?![IV])|1(?![0-9V]))",
+        "action": "Click",
+        "target": [
+            1111,
+            658
+        ],
+        "pre_delay": 200,
+        "post_delay": 1200,
+        "next": [
+            "GambitRunStarted"
+        ],
+        "timeout": 30000
+    },
+    "GambitRunStarted": {
+        "recognition": "OCR",
+        "expected": [
+            "^回合开始$",
+            "^弃牌\\s*[（(]\\d+[）)]$",
+            "^出牌\\s*[（(]\\d+[）)]$"
+        ],
+        "next": [
+            "GambitRoundStart",
+            "GambitHandStep",
+            "GambitRunResult",
+            "GambitOvertimeChoice",
+            "GambitRoundSuccess",
+            "GambitRoundFailed"
+        ],
+        "timeout": 30000
+    },
+    "GambitRoundStart": {
+        "recognition": "OCR",
+        "expected": "^回合开始$",
+        "action": "Click",
+        "target": [
+            640,
+            600
+        ],
+        "pre_delay": 200,
+        "post_delay": 800,
+        "next": [
+            "GambitRoundStart",
+            "GambitHandStep",
+            "GambitRunResult",
+            "GambitOvertimeChoice",
+            "GambitRoundSuccess",
+            "GambitRoundFailed"
+        ],
+        "timeout": 15000
+    },
+    "GambitHandStep": {
+        "recognition": "OCR",
+        "expected": [
+            "^弃牌\\s*[（(]\\d+[）)]$",
+            "^出牌\\s*[（(]\\d+[）)]$"
+        ],
+        "action": "Custom",
+        "custom_action": "gambit_hand_step",
+        "next": [
+            "GambitHandStep",
+            "GambitRoundStart",
+            "GambitRunResult",
+            "GambitOvertimeChoice",
+            "GambitRoundSuccess",
+            "GambitRoundFailed"
+        ],
+        "timeout": 60000
+    },
+    "GambitRunResult": {
+        "recognition": "OCR",
+        "expected": "^窥秘度",
+        "action": "Custom",
+        "custom_action": "gambit_after_run",
+        "next": [],
+        "timeout": 120000
+    },
+    "GambitReward": {
+        "recognition": "OCR",
+        "expected": "^领取奖励$",
+        "action": "Custom",
+        "custom_action": "gambit_reward_resume",
+        "next": [],
+        "timeout": 120000
+    },
+    "GambitOvertimeChoice": {
+        "recognition": "OCR",
+        "expected": "^红藤尽头$",
+        "action": "Custom",
+        "custom_action": "gambit_overtime_choice",
+        "custom_action_param": {
+            "play": false
+        },
+        "next": [],
+        "timeout": 120000
+    },
+    "GambitRunLimitOption": {
+        "action": "Custom",
+        "custom_action": "gambit_noop",
+        "custom_action_param": {
+            "max_runs": 1
+        },
+        "next": []
+    },
+    "GambitRewardOption": {
+        "action": "Custom",
+        "custom_action": "gambit_noop",
+        "custom_action_param": {
+            "mode": "one"
+        },
+        "next": []
+    },
+    "GambitRoundSuccess": {
+        "recognition": "OCR",
+        "expected": "^竞秘成功$",
+        "action": "Custom",
+        "custom_action": "gambit_continue_to_shop",
+        "next": [
+            "GambitRunResult",
+            "GambitShop"
+        ],
+        "timeout": 30000
+    },
+    "GambitShop": {
+        "recognition": "OCR",
+        "expected": "^桌边服务$",
+        "action": "Custom",
+        "custom_action": "gambit_shop_step",
+        "next": [
+            "GambitShopNextRoundStart"
+        ],
+        "timeout": 60000
+    },
+    "GambitShopNextRoundStart": {
+        "recognition": "OCR",
+        "expected": "^回合开始$",
+        "action": "Click",
+        "target": [
+            640,
+            600
+        ],
+        "pre_delay": 200,
+        "post_delay": 800,
+        "next": [
+            "GambitShopNextRoundDraw"
+        ],
+        "timeout": 15000
+    },
+    "GambitShopNextRoundDraw": {
+        "recognition": "OCR",
+        "expected": [
+            "^弃牌\\s*[（(]\\d+[）)]$",
+            "^出牌\\s*[（(]\\d+[）)]$"
+        ],
+        "next": [
+            "GambitHandStep"
+        ],
+        "timeout": 15000
+    },
+    "GambitRoundFailed": {
+        "recognition": "OCR",
+        "expected": "^竞秘失败$"
+    }
+}
