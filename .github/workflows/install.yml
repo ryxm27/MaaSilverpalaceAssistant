@@ -21,6 +21,10 @@ on:
       - "**.py"
   workflow_dispatch:
 
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
   meta:
     runs-on: ubuntu-24.04
@@ -113,12 +117,12 @@ jobs:
           python -m pip install -r tools/requirements.txt
           python tools/install.py "$TAG" "${{ matrix.os }}" "${{ matrix.arch }}"
           cd install
-          zip -qry "../MaaXXX-$PLATFORM-$TAG.zip" .
+          zip -qry "../MaaSilverpalaceAssistant-$PLATFORM-$TAG.zip" .
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MaaXXX-${{ env.PLATFORM }}
-          path: MaaXXX-*.zip
+          name: MaaSilverpalaceAssistant-${{ env.PLATFORM }}
+          path: MaaSilverpalaceAssistant-*.zip
           if-no-files-found: error
           compression-level: 0
 
@@ -195,12 +199,12 @@ jobs:
           apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           "$apksigner" sign --ks "$KEYSTORE_PATH" --ks-key-alias "$KEY_ALIAS" \
             --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
-            --out "MaaXXX-android-${{ matrix.arch }}-$TAG.apk" app/build/outputs/apk/release/*.apk
+            --out "MaaSilverpalaceAssistant-android-${{ matrix.arch }}-$TAG.apk" app/build/outputs/apk/release/*.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: MaaXXX-android-${{ matrix.arch }}
-          path: Android/MaaFwApp/MaaXXX-*.apk
+          name: MaaSilverpalaceAssistant-android-${{ matrix.arch }}
+          path: Android/MaaFwApp/MaaSilverpalaceAssistant-*.apk
           if-no-files-found: error
           compression-level: 0
 
@@ -234,6 +238,8 @@ jobs:
     if: ${{ needs.meta.outputs.is_release == 'true' }}
     needs: [meta, install, android, changelog]
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with:

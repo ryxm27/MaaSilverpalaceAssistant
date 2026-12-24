@@ -1,6 +1,6 @@
 assets: ../install
 
 app:
-  # 包名为 com.aliothmoon.maafw.maaxxx，请改为项目独有的小写后缀
-  id: maaxxx
-  label: MaaXXX
+  # 包名为 com.aliothmoon.maafw.<id>，id 使用项目独有的小写后缀
+  id: maasilverpalaceassistant
+  label: 白银之城小助手
