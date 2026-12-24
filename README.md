@@ -140,6 +140,7 @@ npx @nekosu/maa-tools check
 - [红藤秘弈规则研究](./docs/zh_cn/develop/scarlet_gambit_rules.md)
 - [界面识别记录](./docs/zh_cn/develop/scarlet_gambit_ui.md)
 - [开发计划与实现记录](./docs/zh_cn/develop/scarlet_gambit_plan.md)
+- [开发帮助与踩坑记录](./docs/zh_cn/develop/scarlet_gambit_dev_help.md)
 - [MaaFramework 文档](https://maafw.com/docs/1.1-QuickStarted)
 
 ## 鸣谢
