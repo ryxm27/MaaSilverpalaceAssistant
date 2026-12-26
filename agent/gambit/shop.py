@@ -4,6 +4,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Optional, Sequence
 
+from .informants import match_known_informant
+
 
 class ShopItemKind(str, Enum):
     INFORMANT = "informant"
@@ -101,6 +103,11 @@ def plan_shop_purchases(state: ShopState) -> ShopDecision:
             continue
         if informant_slots <= 0:
             break
+        # Whitelist: only buy informants whose names/effects are known from
+        # the reference catalog.  Unknown or ambiguous informant names are
+        # skipped instead of being bought blindly.
+        if match_known_informant(item.name) is None:
+            continue
         if can_buy(item):
             selected.append(item.index)
             assert item.price is not None
@@ -116,8 +123,8 @@ def plan_shop_purchases(state: ShopState) -> ShopDecision:
             budget -= item.price
 
     reason = (
-        f"优先购买知情者（剩余名额 {informant_slots}），"
-        "其次购买拉格；跳过火漆印章与未知道具"
+        f"仅购买白名单内已知效果的知情者（剩余名额 {informant_slots}），"
+        "其次购买拉格；跳过未知效果知情者、火漆印章与未知道具"
     )
     return ShopDecision(tuple(selected), reason)
 

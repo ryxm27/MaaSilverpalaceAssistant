@@ -7,7 +7,7 @@ from typing import Any, Optional
 from maa.context import Context
 from maa.custom_action import CustomAction
 
-from .hand_eval import HandType
+from .informants import match_known_informant
 from .models import RecognitionError
 from .planner import ActionKind, choose_action
 from .recognizer import (
@@ -25,9 +25,11 @@ from .recognizer import (
     box_xywh,
 )
 from .reward import RewardDecision, RewardMode, RewardState, choose_claim_count
+from .run_state import RunScoringState, run_state
 from .shop import (
     DEFAULT_SHOP_REROLL_THRESHOLD,
     ShopState,
+    ShopItemKind,
     plan_shop_purchases,
     should_reroll_shop,
 )
@@ -391,6 +393,8 @@ def _finish_after_outcome(
 def run_after_run(context: Context) -> None:
     controller = context.tasker.controller
     recognizer = _make_recognizer(context)
+    # The run is over; the next run starts without previous purchases.
+    run_state(context).reset()
     max_runs, mode = _read_run_options(context)
     run_index = _run_index(context)
     more_runs = run_index < max_runs
@@ -427,6 +431,7 @@ def run_after_run(context: Context) -> None:
 def run_reward_resume(context: Context) -> None:
     controller = context.tasker.controller
     recognizer = _make_recognizer(context)
+    run_state(context).reset()
     max_runs, mode = _read_run_options(context)
     run_index = _run_index(context)
     more_runs = run_index < max_runs
@@ -625,8 +630,19 @@ def run_hand_step(context: Context) -> None:
     if hud is None or hand_state is None:
         return
     cards = list(hand_state.cards)
-    levels: dict[HandType, int] = {}
-    decision = choose_action(hud, cards, levels)
+    state = run_state(context)
+    # A fresh run starts at round 1 with no informants.  This also clears
+    # stale tracking if a previous task was interrupted in the same process.
+    if hud.round_index == 1 and hud.informants == 0 and hud.plays_left == 4:
+        state.reset()
+    state.sync_hud(hud)
+    decision = choose_action(hud, cards, context=state.scoring_context())
+    evaluation_text = ""
+    if decision.evaluation is not None:
+        evaluation_text = (
+            f" hand_score={decision.evaluation.score}"
+            f" hand_type={decision.evaluation.hand_name}"
+        )
 
     print(
         "[gambit] "
@@ -636,14 +652,44 @@ def run_hand_step(context: Context) -> None:
         f"info={hud.insider_info} informants={hud.informants}/{hud.informant_cap} "
         f"seals={hud.seals}/{hud.seal_cap} "
         f"hand={[str(card) for card in cards]} "
-        f"decision={decision.kind.value} indices={decision.card_indices} "
+        f"decision={decision.kind.value} indices={decision.card_indices}"
+        f"{evaluation_text} scoring=[{state.describe()}] "
         f"reason={decision.reason}",
         flush=True,
     )
-    if hud.informants > 0 or hud.seals > 0:
+    tracked_informants = len(state.informants)
+    if tracked_informants != hud.informants:
         print(
-            "[gambit] WARNING: 当前存在知情者/火漆印章，本次决策仅按基础牌型计分，"
-            "可能低估实际得分；后续版本会补齐道具计分。",
+            f"[gambit] scoring: 界面显示 {hud.informants} 名知情者，"
+            f"本次仅按已记录的 {tracked_informants} 名计分"
+            "（记录数只统计本次任务在商店购买并成功识别效果的知情者；"
+            "任务开始前已持有或从局中开始时，手牌界面只显示数量，"
+            "无法读取名字/效果，会被忽略）。",
+            flush=True,
+        )
+    if hud.seals > 0:
+        print(
+            "[gambit] scoring: 当前有火漆印章，印记与知情者附带的特质尚未自动计入，"
+            "实际得分可能更高。",
+            flush=True,
+        )
+    if (
+        not state.warned_seal_grant
+        and any(
+            info.effect == "seal_grant"
+            for info in state.informants.values()
+        )
+    ):
+        print(
+            "[gambit] scoring: 独角之冠的随机印记结果需要卡牌印记状态，"
+            "未纳入确定性估值。",
+            flush=True,
+        )
+        state.warned_seal_grant = True
+
+    if decision.kind is ActionKind.PLAY and decision.evaluation is not None:
+        print(
+            f"[gambit] scoring formula: {decision.evaluation.formula}",
             flush=True,
         )
 
@@ -667,6 +713,7 @@ def run_hand_step(context: Context) -> None:
             hand_state.card_count,
         ):
             raise RuntimeError("点击出牌后未检测到出牌次数减少或回合结束")
+        state.record_play(decision.evaluation)
     else:
         assert hud.discard_box is not None
         before = hud.discards_left
@@ -680,6 +727,9 @@ def run_hand_step(context: Context) -> None:
             hand_state.card_count,
         ):
             raise RuntimeError("点击弃牌后未检测到弃牌次数减少或回合结束")
+        state.record_discard(
+            [cards[index] for index in decision.card_indices]
+        )
 
 
 def _wait_for_purchase(
@@ -706,7 +756,13 @@ def _wait_for_purchase(
     raise RuntimeError("点击购买后未检测到秘密线索减少或商品售出")
 
 
-def _buy_current_shop(controller: Any, recognizer: Recognizer) -> int:
+def _buy_current_shop(
+    controller: Any,
+    recognizer: Recognizer,
+    scoring_state: Optional[RunScoringState] = None,
+) -> int:
+    if scoring_state is None:
+        scoring_state = RunScoringState()
     purchases = 0
     for _ in range(4):
         state = _read_shop_state_retry(controller, recognizer)
@@ -727,6 +783,27 @@ def _buy_current_shop(controller: Any, recognizer: Recognizer) -> int:
         )
         _click(controller, *box_center(item.buy_box))
         _wait_for_purchase(controller, recognizer, state.clues, item.index)
+        tracked = scoring_state.record_purchase(item)
+        if tracked is not None:
+            print(f"[gambit] scoring: 记录本次购买 {tracked}", flush=True)
+        else:
+            known = (
+                match_known_informant(item.name)
+                if item.kind is ShopItemKind.INFORMANT
+                else None
+            )
+            if known is not None:
+                print(
+                    f"[gambit] scoring: 已购买知情者 {known.name}，"
+                    "但计分器尚未建模其效果，暂不计入出牌估值",
+                    flush=True,
+                )
+            else:
+                print(
+                    f"[gambit] scoring: 未识别的计分道具 {item.name!r}"
+                    f"（{item.kind.value}），暂不计入出牌估值",
+                    flush=True,
+                )
         purchases += 1
     return purchases
 
@@ -811,18 +888,23 @@ def run_continue_to_shop(context: Context) -> None:
 def run_shop_step(context: Context) -> None:
     controller = context.tasker.controller
     recognizer = _make_recognizer(context)
+    scoring_state = run_state(context)
+    # A shop only appears after a winning round; apply end-of-round growth
+    # before the next round's first play is valued.
+    scoring_state.record_round_end()
     state = _read_shop_state_retry(controller, recognizer)
     print(
         "[gambit] shop "
         f"clues={state.clues} informants={state.informants}/{state.informant_cap} "
         f"seals={state.seals}/{state.seal_cap} "
+        f"scoring=[{scoring_state.describe()}] "
         f"items={[(it.name, it.kind.value, it.price, it.available) for it in state.items]}",
         flush=True,
     )
 
     rerolls = 0
     while True:
-        _buy_current_shop(controller, recognizer)
+        _buy_current_shop(controller, recognizer, scoring_state)
         state = _read_shop_state_retry(controller, recognizer)
         if not should_reroll_shop(
             state, DEFAULT_SHOP_REROLL_THRESHOLD
@@ -874,6 +956,7 @@ def run_shop_step(context: Context) -> None:
             )
             break
         rerolls += 1
+        scoring_state.record_reroll()
         print(
             f"[gambit] shop: 刷新完成，线索={refreshed.clues}",
             flush=True,
