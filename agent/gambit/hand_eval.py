@@ -4,14 +4,16 @@ import math
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from enum import Enum
-from typing import Mapping, Sequence
+from typing import Mapping, Sequence, Union
 
 from .informants import (
     COUNTER_EFFECTS,
     RULE_TRIGGERS,
     CounterEffect,
     InformantEffect,
+    InformantTrait,
     resolve_informants,
+    resolve_informant_trait,
 )
 from .models import Card, GameHud, Suit
 
@@ -73,10 +75,11 @@ class ScoringContext:
     discard/play counts used by informants such as 节俭/穷途之冠/最后一战.
 
     ``informant_counts`` carries run-level counters for the extended whitelist
-    informants (growth triggers, rerolls, discarded face cards, etc.).  Card
-    seals and informant traits are still not tracked in-game; like the
-    reference calculator, pass their displayed totals through
-    ``extra_chips``, ``extra_mult`` and ``extra_multiplier``.
+    informants (growth triggers, rerolls, discarded face cards, etc.).
+    ``informant_traits`` maps an informant id to its attached trait name
+    (恐惧/狡猾/愉悦/狂热) or :class:`InformantTrait`.  Card seals and card
+    enhancements are still not tracked in-game; pass their displayed totals
+    through ``extra_chips``, ``extra_mult`` and ``extra_multiplier``.
     """
 
     levels: Mapping[HandType, int] = field(default_factory=dict)
@@ -87,6 +90,9 @@ class ScoringContext:
     discards_left: int = 4
     plays_left: int = 4
     informant_counts: Mapping[int, int] = field(default_factory=dict)
+    informant_traits: Mapping[int, Union[str, InformantTrait]] = field(
+        default_factory=dict
+    )
 
     def __post_init__(self) -> None:
         levels: dict[HandType, int] = {}
@@ -109,6 +115,16 @@ class ScoringContext:
                 ) from exc
             counts[key] = max(0, value)
         object.__setattr__(self, "informant_counts", counts)
+        traits: dict[int, InformantTrait] = {}
+        for informant_id, trait_ref in self.informant_traits.items():
+            try:
+                key = int(informant_id)
+            except (TypeError, ValueError) as exc:
+                raise TypeError(
+                    f"invalid informant trait key: {informant_id!r}"
+                ) from exc
+            traits[key] = resolve_informant_trait(trait_ref)
+        object.__setattr__(self, "informant_traits", traits)
 
     def with_hud(self, hud: GameHud) -> ScoringContext:
         """Return a context with the remaining play/discard counts from the HUD."""
@@ -274,11 +290,34 @@ def _classify(cards: Sequence[Card], rules: frozenset[str]) -> _HandShape:
     return _HandShape(
         hand_type=hand_type,
         act=act,
-        pair=n0 > 1,
-        two=n0 == 2 and n1 == 2,
-        three=n0 > 2,
-        line=run_subset is not None,
-        flush=flush_subset is not None,
+        # In-game "包含" is defined by the final hand type:
+        # 成对: 四家族、三二互证、三方、双发、成对
+        # 双发: 四家族、三二互证、双发
+        # 三方: 四家族、三方
+        # 同族: 族中秘闻、同族; 连环: 族中秘闻、连环
+        pair=hand_type
+        in (
+            HandType.ONE_PAIR,
+            HandType.TWO_PAIR,
+            HandType.THREE_OF_A_KIND,
+            HandType.FULL_HOUSE,
+            HandType.FOUR_OF_A_KIND,
+        ),
+        two=hand_type
+        in (
+            HandType.TWO_PAIR,
+            HandType.FULL_HOUSE,
+            HandType.FOUR_OF_A_KIND,
+        ),
+        three=hand_type
+        in (
+            HandType.THREE_OF_A_KIND,
+            HandType.FOUR_OF_A_KIND,
+        ),
+        line=hand_type
+        in (HandType.STRAIGHT, HandType.STRAIGHT_FLUSH),
+        flush=hand_type
+        in (HandType.FLUSH, HandType.STRAIGHT_FLUSH),
     )
 
 
@@ -469,18 +508,13 @@ def _score(
     for informant in context.informants:
         effect = informant.effect
         value = informant.value or 0
-        if effect in ("c", "m", "gc", "gm"):
+        if effect in ("c", "m"):
             count = attributes.get(informant.trigger, 0)
             if not count:
                 continue
-            copies = 1
-            if effect in ("gc", "gm"):
-                copies = int(counts.get(informant.id, 0)) + 1
-            amount = value * count * copies
+            amount = value * count
             attr_text = _attribute_text(informant.trigger, count)
-            if copies > 1:
-                attr_text += f"×{copies}"
-            if effect in ("c", "gc"):
+            if effect == "c":
                 chips += amount
                 steps.append(
                     f"{informant.name}({attr_text})传闻+{_fmt_number(amount)}"
@@ -489,6 +523,26 @@ def _score(
                 mult += amount
                 steps.append(
                     f"{informant.name}({attr_text})可信度+{_fmt_number(amount)}"
+                )
+        elif effect in ("gc", "gm"):
+            # "Argument: this informant gains ..." growth effects permanently
+            # accumulate on the informant and contribute to every play.  The
+            # current play adds its own trigger count before applying the total.
+            prior = int(counts.get(informant.id, 0))
+            current = int(attributes.get(informant.trigger, 0))
+            total = prior + current
+            if total <= 0:
+                continue
+            amount = value * total
+            if effect == "gc":
+                chips += amount
+                steps.append(
+                    f"{informant.name}(累计{total})传闻+{_fmt_number(amount)}"
+                )
+            else:
+                mult += amount
+                steps.append(
+                    f"{informant.name}(累计{total})可信度+{_fmt_number(amount)}"
                 )
         elif effect == "lc":
             amount = value * level
@@ -515,6 +569,25 @@ def _score(
                 steps.append(
                     f"{informant.name}(计数{count})可信度+{_fmt_number(amount)}"
                 )
+
+    # Informant traits are passive per-play effects attached to the owner.
+    # Additive traits are applied once per play, before extra/multiplier phases.
+    for informant in context.informants:
+        trait = context.informant_traits.get(informant.id)
+        if trait is None:
+            continue
+        if trait.effect == "chips":
+            chips += trait.value
+            steps.append(
+                f"{informant.name}({trait.name})"
+                f"传闻+{_fmt_number(trait.value)}"
+            )
+        elif trait.effect == "mult":
+            mult += trait.value
+            steps.append(
+                f"{informant.name}({trait.name})"
+                f"可信度+{_fmt_number(trait.value)}"
+            )
 
     # Like the reference, extra additions land after informant additions but
     # before conditional/extra multipliers.
@@ -549,6 +622,15 @@ def _score(
                 f"{informant.name}(计数{count})"
                 f"可信度×{_fmt_number(factor)}"
             )
+    for informant in context.informants:
+        trait = context.informant_traits.get(informant.id)
+        if trait is None or trait.effect != "multiplier":
+            continue
+        mult *= trait.value
+        steps.append(
+            f"{informant.name}({trait.name})"
+            f"可信度×{_fmt_number(trait.value)}"
+        )
     extra_multiplier = context.extra_multiplier or 1
     mult *= extra_multiplier
     if extra_multiplier != 1:

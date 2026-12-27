@@ -18,16 +18,20 @@ from agent.gambit.shop import (
 
 
 class KnownCatalogTests(unittest.TestCase):
-    def test_whitelist_contains_all_72_known_informants(self) -> None:
-        self.assertEqual(len(KNOWN_INFORMANTS), 72)
-        self.assertEqual(len({info.id for info in KNOWN_INFORMANTS}), 72)
-        self.assertEqual(len({info.name for info in KNOWN_INFORMANTS}), 72)
-        self.assertEqual(len(INFORMANTS), 72)
+    def test_whitelist_excludes_chaos_insignia_informants(self) -> None:
+        self.assertEqual(len(KNOWN_INFORMANTS), 70)
+        self.assertEqual(len({info.id for info in KNOWN_INFORMANTS}), 70)
+        self.assertEqual(len({info.name for info in KNOWN_INFORMANTS}), 70)
+        self.assertEqual(len(INFORMANTS), 70)
         self.assertEqual(len(REFERENCE_INFORMANTS), 39)
         self.assertEqual(len(UNMODELED_INFORMANTS), 0)
         self.assertEqual(
-            {info.id for info in INFORMANTS}, set(range(1, 73))
+            {info.id for info in INFORMANTS}, set(range(1, 73)) - {37, 39}
         )
+        self.assertNotIn(37, KNOWN_INFORMANT_BY_ID)
+        self.assertNotIn(39, KNOWN_INFORMANT_BY_ID)
+        self.assertIsNone(match_known_informant("混沌之冠"))
+        self.assertIsNone(match_known_informant("混沌召唤"))
 
     def test_modeled_catalog_is_a_subset_of_whitelist(self) -> None:
         for informant in INFORMANTS:
@@ -106,13 +110,29 @@ class ShopWhitelistTests(unittest.TestCase):
         self.assertEqual(decision.item_indices, (1, 2, 3))
         self.assertIn("白名单", decision.reason)
 
+    def test_chaos_insignia_informants_are_not_purchased(self) -> None:
+        state = ShopState(
+            clues=25,
+            informants=0,
+            informant_cap=5,
+            seals=0,
+            seal_cap=2,
+            items=(
+                self._item(0, "混沌之冠", ShopItemKind.INFORMANT, 6),
+                self._item(1, "混沌召唤", ShopItemKind.INFORMANT, 6),
+                self._item(2, "苦修", ShopItemKind.INFORMANT, 5),
+            ),
+        )
+        decision = plan_shop_purchases(state)
+        self.assertEqual(decision.item_indices, (2,))
+
     def test_skipped_informant_does_not_consume_slot_or_budget(self) -> None:
         # 6 clues: can afford 苦修 (5) but not 镜中之冠 (5) or 拉格 (3)
         # after that.  The unknown item at index 0 must not consume anything.
         decision = plan_shop_purchases(self._state(clues=6))
         self.assertEqual(decision.item_indices, (1,))
 
-        # The whitelist includes known-but-unmodeled informants too.
+        # Unknown/ambiguous informants still consume nothing.
         state = self._state(clues=5)
         self.assertEqual(plan_shop_purchases(state).item_indices, (1,))
 

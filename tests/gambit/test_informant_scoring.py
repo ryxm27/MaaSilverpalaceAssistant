@@ -40,11 +40,12 @@ def context(*, informants=(), **kwargs) -> ScoringContext:
 class InformantCatalogTests(unittest.TestCase):
     def test_catalog_matches_reference_modeled_informants(self) -> None:
         self.assertEqual(len(REFERENCE_INFORMANTS), 39)
-        self.assertEqual(len(INFORMANTS), 72)
+        self.assertEqual(len(INFORMANTS), 70)
         self.assertEqual(
-            {informant.id for informant in INFORMANTS}, set(range(1, 73))
+            {informant.id for informant in INFORMANTS},
+            set(range(1, 73)) - {37, 39},
         )
-        self.assertEqual(len({informant.name for informant in INFORMANTS}), 72)
+        self.assertEqual(len({informant.name for informant in INFORMANTS}), 70)
 
     def test_resolve_by_id_name_and_k_prefix(self) -> None:
         for ref in (19, "19", "k19", "亲与爱"):
