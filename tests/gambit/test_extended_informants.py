@@ -159,7 +159,6 @@ class ExtendedStaticInformantTests(unittest.TestCase):
 
         meta_names = [
             "交易",
-            "混沌召唤",
             "职业酒客",
             "守财奴",
             "初衷之冠",
@@ -232,6 +231,57 @@ class ExtendedGrowthTests(unittest.TestCase):
         self.assertEqual(grown.mult, 2 + 10 * 2)
         self.assertEqual(grown.score, 38 * 22)
 
+    def test_accumulated_growth_applies_to_every_hand_type(self) -> None:
+        pair = hand("4S", "4M")
+        straight = hand("2S", "3S", "4S", "5M", "6R")
+
+        rhythm = evaluate_play(
+            pair,
+            context=context(informants=["节律之冠"], informant_counts={28: 2}),
+        )
+        self.assertEqual(rhythm.chips, 38 + 15 * 2)
+        self.assertEqual(rhythm.mult, 2)
+        self.assertIn("节律之冠(累计2)传闻+30", rhythm.formula)
+
+        twin_shot = evaluate_play(
+            straight,
+            context=context(informants=["双射之冠"], informant_counts={54: 1}),
+        )
+        self.assertEqual(twin_shot.mult, 4 + 8)
+        self.assertIn("双射之冠(累计1)可信度+8", twin_shot.formula)
+
+        cajoling = evaluate_play(
+            pair,
+            context=context(informants=["笼络"], informant_counts={61: 1}),
+        )
+        self.assertEqual(cajoling.chips, 38 + 50)
+        self.assertIn("笼络(累计1)传闻+50", cajoling.formula)
+
+        stable = evaluate_play(
+            pair,
+            context=context(informants=["稳定结构"], informant_counts={71: 2}),
+        )
+        self.assertEqual(stable.mult, 2 + 10 * 2)
+        self.assertIn("稳定结构(累计2)可信度+20", stable.formula)
+
+    def test_solitary_crown_accumulates_across_plays(self) -> None:
+        pair = hand("4S", "4M")
+        carried = evaluate_play(
+            pair,
+            context=context(informants=["孤行之冠"], informant_counts={56: 2}),
+        )
+        self.assertEqual(carried.mult, 2 + 4 * 2)
+        self.assertIn("孤行之冠(累计2)可信度+8", carried.formula)
+
+        # Current play has two more unscored cards: 2 prior + 2 current stacks.
+        with_kickers = hand("4S", "4M", "7R", "9F")
+        triggering = evaluate_play(
+            with_kickers,
+            context=context(informants=["孤行之冠"], informant_counts={56: 2}),
+        )
+        self.assertEqual(triggering.mult, 2 + 4 * 4)
+        self.assertIn("孤行之冠(累计4)可信度+16", triggering.formula)
+
 
 class ExtendedCounterTests(unittest.TestCase):
     def test_counter_effects_apply_chips_mult_and_factors(self) -> None:
@@ -247,7 +297,6 @@ class ExtendedCounterTests(unittest.TestCase):
             47: (38, 2.4, 91),
             16: (38, 2.4, 91),
             22: (48, 2, 96),
-            37: (88, 2, 176),
             65: (78, 2, 156),
             67: (38, 22, 836),
             68: (38, 2.8, 106),
@@ -329,7 +378,14 @@ class ExtendedCounterTests(unittest.TestCase):
 class RunStateEventTests(unittest.TestCase):
     def test_play_events_update_growth_counters(self) -> None:
         state = RunScoringState()
-        for name in ("双射之冠", "节律之冠", "笼络", "稳定结构", "偏爱之冠"):
+        for name in (
+            "双射之冠",
+            "节律之冠",
+            "笼络",
+            "稳定结构",
+            "偏爱之冠",
+            "孤行之冠",
+        ):
             buy(state, name)
         for cards in (
             hand("4S", "4M"),
@@ -346,6 +402,35 @@ class RunStateEventTests(unittest.TestCase):
         self.assertEqual(state.counters.get(61), 1)
         self.assertEqual(state.counters.get(71), 1)
         self.assertEqual(state.counters.get(52), 1)
+        self.assertEqual(state.counters.get(56), 2)
+
+    def test_growth_bonuses_apply_to_other_hands_after_playing(self) -> None:
+        state = RunScoringState()
+        for name in ("节律之冠", "双射之冠", "笼络", "稳定结构", "孤行之冠"):
+            buy(state, name)
+        straight = hand("2S", "3S", "4S", "5M", "6R")
+        state.record_play(
+            evaluate_play(straight, context=state.scoring_context())
+        )
+        pair_with_kickers = hand("4S", "4M", "7R", "9F")
+        state.record_play(
+            evaluate_play(pair_with_kickers, context=state.scoring_context())
+        )
+        self.assertEqual(state.counters.get(28), 1)
+        self.assertEqual(state.counters.get(54), 1)
+        self.assertEqual(state.counters.get(56), 2)
+        self.assertEqual(state.counters.get(61), 1)
+        self.assertEqual(state.counters.get(71), 1)
+
+        # A plain flush triggers none of those conditions, but still receives
+        # every previously accumulated growth stack.
+        result = evaluate_play(
+            hand("2S", "4S", "6S", "8S", "10S"),
+            context=state.scoring_context(),
+        )
+        self.assertEqual(result.chips, 80 + 15 + 50)
+        self.assertAlmostEqual(result.mult, 6 + 8 + 8 + 10)
+        self.assertEqual(result.score, 145 * 32)
 
     def test_discard_reroll_and_round_end_events(self) -> None:
         state = RunScoringState()
@@ -367,17 +452,13 @@ class RunStateEventTests(unittest.TestCase):
         self.assertEqual(state.counters.get(23), 1)
         self.assertEqual(state.counters.get(55), 1)
 
-        # A new round records the new round start (混沌召唤 adds one Chaos
-        # card); the previous round is not finalized twice.
-        buy(state, "混沌召唤")
+        # A new round finalizes the previous round only once; no Chaos-Insignia
+        # card is generated or tracked.
         state.sync_hud(make_hud(round_index=2, discards_left=2, plays_left=4))
         self.assertEqual(state.counters.get(23), 1)
         self.assertEqual(state.counters.get(55), 1)
-        self.assertEqual(state.counters.get(39), 1)
-        self.assertEqual(state.counters.get(37), 1)
-        self.assertEqual(state.counters.get(38), 1)
-        self.assertEqual(state.sealed_cards, 1)
-        self.assertEqual(state.counters.get(44), 0)
+        self.assertNotIn(37, state.counters)
+        self.assertNotIn(39, state.counters)
 
     def test_event_counters_are_run_level_before_purchase(self) -> None:
         state = RunScoringState()

@@ -4,7 +4,12 @@ from dataclasses import dataclass, field
 from typing import Optional, Sequence
 
 from .hand_eval import HAND_TYPE_INFO, HandType, PlayEvaluation, ScoringContext
-from .informants import InformantEffect, match_known_informant
+from .informants import (
+    InformantEffect,
+    InformantTrait,
+    match_informant_trait,
+    match_known_informant,
+)
 from .models import Card, GameHud
 from .shop import ShopItem, ShopItemKind
 
@@ -74,7 +79,9 @@ class RunScoringState:
     Informants are added when the shop purchase succeeds; lager purchases bump
     the matching hand-type level.  Run-level counters for the extended
     whitelist informants are updated from observable events (plays, discards,
-    round ends/starts, shop rerolls).  Event counters are run-level rather
+    round ends, shop rerolls).  Informant traits (恐惧/狡猾/愉悦/狂热) are
+    parsed from the shop item description and attached to the purchased
+    informant.  Event counters are run-level rather
     than ownership-scoped: the game credits a run's earlier events when the
     informant is acquired later (observed with 好事之徒 and a pre-purchase
     shop reroll).  Informants/traits/cards present before the task starts or
@@ -83,25 +90,29 @@ class RunScoringState:
     """
 
     informants: dict[int, InformantEffect] = field(default_factory=dict)
+    informant_traits: dict[int, InformantTrait] = field(default_factory=dict)
     levels: dict[HandType, int] = field(default_factory=dict)
     counters: dict[int, int] = field(default_factory=dict)
-    sealed_cards: int = 0
     current_round_index: Optional[int] = None
     plays_this_round: int = 0
     last_discards_left: int = 0
     _round_finalized: bool = False
     warned_seal_grant: bool = False
+    warned_seals: bool = False
+    last_informant_mismatch: Optional[tuple[int, int]] = None
 
     def reset(self) -> None:
         self.informants.clear()
+        self.informant_traits.clear()
         self.levels.clear()
         self.counters.clear()
-        self.sealed_cards = 0
         self.current_round_index = None
         self.plays_this_round = 0
         self.last_discards_left = 0
         self._round_finalized = False
         self.warned_seal_grant = False
+        self.warned_seals = False
+        self.last_informant_mismatch = None
 
     def owns(self, informant_id: int) -> bool:
         return informant_id in self.informants
@@ -135,7 +146,9 @@ class RunScoringState:
         23 苦修 rounds, 58 好事之徒 rerolls, 66 奸细 destroyed face cards,
         69 全成就者 seal types, 38 博爱 added cards, 44 蛰伏者 sealed pairs,
         47 吞噬之冠 devoured seals, 16 火漆收藏家 seals used, 22 背叛者
-        discarded face cards, 37 混沌之冠 chaos cards, 65 强盗 destroyed
+        discarded face cards, 56 孤行之冠 unscored cards, 28 节律之冠
+        straight triggers, 54 双射之冠 pair triggers, 61 笼络 band triggers,
+        71 稳定结构 off2 triggers, 65 强盗 destroyed
         cards, 67 刺客 missing cards, 68 投机者 chance triggers,
         55 两面派 one-play wins.
         """
@@ -158,7 +171,11 @@ class RunScoringState:
             if informant.id in self.informants:
                 return f"知情者 {informant.name}（已有记录）"
             self.informants[informant.id] = informant
-            return f"知情者 {informant.name}（k{informant.id}）"
+            trait = match_informant_trait(f"{item.name}\n{item.description}")
+            if trait is not None:
+                self.informant_traits[informant.id] = trait
+            trait_text = f"，{trait.name}" if trait is not None else ""
+            return f"知情者 {informant.name}（k{informant.id}{trait_text}）"
         if item.kind is ShopItemKind.LAGER:
             hand_type = match_lager_hand_type(item)
             if hand_type is None:
@@ -173,6 +190,7 @@ class RunScoringState:
             levels=dict(self.levels),
             informants=tuple(self.informants.values()),
             informant_counts=dict(self.counters),
+            informant_traits=dict(self.informant_traits),
         )
 
     def sync_hud(self, hud: GameHud) -> None:
@@ -181,13 +199,11 @@ class RunScoringState:
             self.current_round_index = int(hud.round_index)
             self._round_finalized = False
             self.plays_this_round = 0
-            self.record_round_start()
         elif int(hud.round_index) != self.current_round_index:
             self.record_round_end()
             self.current_round_index = int(hud.round_index)
             self._round_finalized = False
             self.plays_this_round = 0
-            self.record_round_start()
         self.last_discards_left = int(hud.discards_left)
 
     def record_play(self, evaluation: PlayEvaluation) -> None:
@@ -197,11 +213,13 @@ class RunScoringState:
         for informant_id, trigger in (
             (28, "line"),
             (54, "pair"),
+            (56, "off"),
             (61, "band"),
             (71, "off2"),
         ):
-            if attributes.get(trigger, 0):
-                self._bump(informant_id, require_owned=False)
+            amount = int(attributes.get(trigger, 0))
+            if amount:
+                self._bump(informant_id, amount, require_owned=False)
         if evaluation.hand_type is HandType.TWO_PAIR:
             self._bump(52, require_owned=False)
 
@@ -224,20 +242,12 @@ class RunScoringState:
         if self.plays_this_round == 1:
             self._bump(55, require_owned=False)  # 两面派
 
-    def record_round_start(self) -> None:
-        """Apply start-of-round effects (混沌召唤 adds one Chaos card)."""
-        if not self.owns(39):
-            return
-        self._bump(39, require_owned=False)
-        self._bump(37, require_owned=False)
-        self._bump(38, require_owned=False)
-        self.sealed_cards += 1
-        self.counters[44] = self.sealed_cards // 2
-
     def describe(self) -> str:
-        names = "、".join(
-            info.name for info in self.informants.values()
-        ) or "无"
+        def label(info: InformantEffect) -> str:
+            trait = self.informant_traits.get(info.id)
+            return f"{info.name}({trait.name})" if trait is not None else info.name
+
+        names = "、".join(label(info) for info in self.informants.values()) or "无"
         leveled = "、".join(
             f"{HAND_TYPE_INFO[hand_type].display}Lv{level}"
             for hand_type, level in self.levels.items()

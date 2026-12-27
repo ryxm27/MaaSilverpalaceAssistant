@@ -7,7 +7,6 @@ from typing import Any, Optional
 from maa.context import Context
 from maa.custom_action import CustomAction
 
-from .informants import match_known_informant
 from .models import RecognitionError
 from .planner import ActionKind, choose_action
 from .recognizer import (
@@ -29,7 +28,6 @@ from .run_state import RunScoringState, run_state
 from .shop import (
     DEFAULT_SHOP_REROLL_THRESHOLD,
     ShopState,
-    ShopItemKind,
     plan_shop_purchases,
     should_reroll_shop,
 )
@@ -161,7 +159,7 @@ def _dismiss_supplement(controller: Any, recognizer: Recognizer) -> bool:
     cancel_box = recognizer.find_text_box(image, REWARD_CANCEL_EXPECTED)
     if cancel_box is None:
         return False
-    print("[gambit] reward: 空闲行程不足/补充提示，点击取消，不购买", flush=True)
+    print("[gambit] 奖励：空闲行程不足，跳过补充", flush=True)
     _click(controller, *box_center(cancel_box))
     time.sleep(0.4)
     return True
@@ -210,12 +208,7 @@ def _set_reward_quantity(
         current = updated.selected
         attempts += 1
     if current == target:
-        print(f"[gambit] reward: 已把领取数量调整为 {target}/{maximum}", flush=True)
         return True
-    print(
-        f"[gambit] reward: 数量调整失败，当前 {current}/{maximum}，目标 {target}",
-        flush=True,
-    )
     return False
 
 
@@ -243,7 +236,6 @@ def _wait_run_result_outcome(
             recognizer.is_run_result(image)
             and time.monotonic() - last_click > 2.0
         ):
-            print("[gambit] run: 结算页仍在，再次点击空白处继续", flush=True)
             _click(controller, *RUN_RESULT_CONTINUE)
             last_click = time.monotonic()
     raise RuntimeError("整局结算后未进入竞秘奖励或下一步界面")
@@ -273,7 +265,6 @@ def _wait_reward_outcome(
             elif time.monotonic() - reward_still_since > 5.0:
                 state = recognizer.read_reward_state(image)
                 if state.skip_box is not None:
-                    print("[gambit] reward: 领取动作后仍停留在奖励界面，点击跳过", flush=True)
                     _click(controller, *box_center(state.skip_box))
                     reward_still_since = time.monotonic()
         else:
@@ -289,19 +280,9 @@ def _handle_reward_screen(
     run_success: bool,
 ) -> str:
     state = _read_reward_state_retry(controller, recognizer)
-    print(
-        "[gambit] reward: "
-        f"success={state.success} free_time={state.free_time}/{state.free_time_cap} "
-        f"selected={state.selected}/{state.max_selected} cost={state.cost}",
-        flush=True,
-    )
     decision = choose_claim_count(state, mode)
     if not run_success:
         decision = RewardDecision(0, "整局结果不是成功，不领取竞秘奖励")
-    print(
-        f"[gambit] reward: mode={mode.value} run_success={run_success} -> {decision.reason}",
-        flush=True,
-    )
 
     claimed = False
     target = decision.claim_count
@@ -317,33 +298,23 @@ def _handle_reward_screen(
                 and updated.cost <= updated.free_time
             ):
                 print(
-                    f"[gambit] reward: 点击领取奖励 {target} 份（消耗 {updated.cost}）",
+                    f"[gambit] 奖励：领取 {target} 份，消耗 {updated.cost}",
                     flush=True,
                 )
                 _click(controller, *box_center(updated.claim_box))
                 claimed = True
-            else:
-                print(
-                    "[gambit] reward: 领取数量/余额校验未通过，改为跳过",
-                    flush=True,
-                )
-        else:
-            print("[gambit] reward: 无法设置领取数量，改为跳过", flush=True)
 
     if not claimed:
+        print("[gambit] 奖励：跳过", flush=True)
         if state.skip_box is not None:
-            print("[gambit] reward: 点击跳过", flush=True)
             _click(controller, *box_center(state.skip_box))
         elif state.retry_box is not None and more_runs:
-            print("[gambit] reward: 无跳过按钮，点击重新挑战继续", flush=True)
             _click(controller, *box_center(state.retry_box))
             return "restarted"
         elif state.exit_box is not None:
-            print("[gambit] reward: 无跳过按钮，点击退出", flush=True)
             _click(controller, *box_center(state.exit_box))
             return "exited"
         elif state.retry_box is not None:
-            print("[gambit] reward: 无跳过/退出按钮，停止在结算页", flush=True)
             return "post"
         else:
             raise RuntimeError("竞秘奖励界面未找到跳过/重新挑战/退出按钮")
@@ -365,28 +336,21 @@ def _finish_after_outcome(
         exit_box = recognizer.find_text_box(image, REWARD_EXIT_EXPECTED)
         if more_runs:
             if retry_box is not None:
-                print("[gambit] run: 点击重新挑战，继续下一局", flush=True)
                 _click(controller, *box_center(retry_box))
                 time.sleep(0.4)
             elif exit_box is not None:
-                print("[gambit] run: 无重新挑战，点击退出后重新进入", flush=True)
                 _click(controller, *box_center(exit_box))
                 time.sleep(0.4)
-            else:
-                print("[gambit] run: 未找到重新挑战/退出按钮，直接重新进入", flush=True)
         else:
             if exit_box is not None:
-                print("[gambit] run: 达到局数上限，点击退出", flush=True)
                 _click(controller, *box_center(exit_box))
                 time.sleep(0.4)
-            else:
-                print("[gambit] run: 达到局数上限，无可点的退出按钮，停止", flush=True)
 
     if more_runs:
-        print("[gambit] run: 继续下一局", flush=True)
+        print("[gambit] 继续下一局", flush=True)
         context.override_next(node_name, ["GambitEntry"])
     else:
-        print("[gambit] run: 已达到配置局数，结束任务", flush=True)
+        print("[gambit] 已达到配置局数，结束任务", flush=True)
         context.override_next(node_name, [])
 
 
@@ -402,13 +366,12 @@ def run_after_run(context: Context) -> None:
     image = _screencap(controller)
     success = recognizer.is_run_success(image)
     print(
-        f"[gambit] run: 完成第 {run_index}/{max_runs} 局，"
-        f"{'成功' if success else '失败'}；奖励策略={mode.value}",
+        f"[gambit] 完成第 {run_index}/{max_runs} 局："
+        f"{'成功' if success else '失败'}",
         flush=True,
     )
     _click(controller, *RUN_RESULT_CONTINUE)
     screen = _wait_run_result_outcome(controller, recognizer)
-    print(f"[gambit] run: 结算后的界面={screen}", flush=True)
 
     if screen == "reward":
         outcome = _handle_reward_screen(
@@ -416,7 +379,6 @@ def run_after_run(context: Context) -> None:
         )
     else:
         outcome = screen
-    print(f"[gambit] run: 奖励/结算后续界面={outcome}", flush=True)
 
     _finish_after_outcome(
         context,
@@ -438,14 +400,13 @@ def run_reward_resume(context: Context) -> None:
     image = _screencap(controller)
     run_success = recognizer.is_run_success(image)
     print(
-        f"[gambit] reward: 从奖励界面恢复第 {run_index}/{max_runs} 局"
-        f"（{'成功' if run_success else '失败'}），策略={mode.value}",
+        f"[gambit] 从奖励界面恢复第 {run_index}/{max_runs} 局："
+        f"{'成功' if run_success else '失败'}",
         flush=True,
     )
     outcome = _handle_reward_screen(
         controller, recognizer, mode, more_runs, run_success
     )
-    print(f"[gambit] reward: 奖励/结算后续界面={outcome}", flush=True)
     _finish_after_outcome(
         context,
         controller,
@@ -512,12 +473,12 @@ def run_overtime_choice(context: Context, play: bool) -> None:
     if play:
         if play_box is None:
             raise RuntimeError("回合结算界面未找到「红藤尽头」按钮")
-        print("[gambit] overtime: 选择游玩红藤尽头", flush=True)
+        print("[gambit] 红藤尽头：游玩", flush=True)
         _click(controller, *box_center(play_box))
     else:
         if settle_box is None:
             raise RuntimeError("回合结算界面未找到「结算」按钮")
-        print("[gambit] overtime: 选择结算，不游玩红藤尽头", flush=True)
+        print("[gambit] 红藤尽头：结算", flush=True)
         _click(controller, *box_center(settle_box))
     _wait_after_overtime_choice(controller, recognizer, play)
     context.override_next("GambitOvertimeChoice", ["GambitEntry"])
@@ -637,42 +598,41 @@ def run_hand_step(context: Context) -> None:
         state.reset()
     state.sync_hud(hud)
     decision = choose_action(hud, cards, context=state.scoring_context())
-    evaluation_text = ""
-    if decision.evaluation is not None:
-        evaluation_text = (
-            f" hand_score={decision.evaluation.score}"
-            f" hand_type={decision.evaluation.hand_name}"
+    if decision.kind is not ActionKind.STOP:
+        selected = " ".join(
+            str(cards[index]) for index in decision.card_indices
         )
-
-    print(
-        "[gambit] "
-        f"round={hud.round_index}/{hud.round_total} "
-        f"score={hud.current_score}/{hud.target_score} "
-        f"plays={hud.plays_left} discards={hud.discards_left} "
-        f"info={hud.insider_info} informants={hud.informants}/{hud.informant_cap} "
-        f"seals={hud.seals}/{hud.seal_cap} "
-        f"hand={[str(card) for card in cards]} "
-        f"decision={decision.kind.value} indices={decision.card_indices}"
-        f"{evaluation_text} scoring=[{state.describe()}] "
-        f"reason={decision.reason}",
-        flush=True,
-    )
+        evaluation_text = ""
+        if decision.evaluation is not None:
+            evaluation_text = (
+                f" 估值={decision.evaluation.score}"
+                f"（{decision.evaluation.hand_name}）"
+            )
+        action_text = "出牌" if decision.kind is ActionKind.PLAY else "弃牌"
+        print(
+            f"[gambit] R{hud.round_index}/{hud.round_total} "
+            f"{hud.current_score}/{hud.target_score} "
+            f"{action_text} {selected}{evaluation_text}",
+            flush=True,
+        )
     tracked_informants = len(state.informants)
     if tracked_informants != hud.informants:
+        mismatch = (hud.informants, tracked_informants)
+        if state.last_informant_mismatch != mismatch:
+            print(
+                f"[gambit] 提示：界面知情者 {hud.informants} 名，"
+                f"已记录 {tracked_informants} 名；未记录部分不计入估值",
+                flush=True,
+            )
+            state.last_informant_mismatch = mismatch
+    else:
+        state.last_informant_mismatch = None
+    if hud.seals > 0 and not state.warned_seals:
         print(
-            f"[gambit] scoring: 界面显示 {hud.informants} 名知情者，"
-            f"本次仅按已记录的 {tracked_informants} 名计分"
-            "（记录数只统计本次任务在商店购买并成功识别效果的知情者；"
-            "任务开始前已持有或从局中开始时，手牌界面只显示数量，"
-            "无法读取名字/效果，会被忽略）。",
+            "[gambit] 提示：火漆印章/牌上印记效果未计入估值",
             flush=True,
         )
-    if hud.seals > 0:
-        print(
-            "[gambit] scoring: 当前有火漆印章，印记与知情者附带的特质尚未自动计入，"
-            "实际得分可能更高。",
-            flush=True,
-        )
+        state.warned_seals = True
     if (
         not state.warned_seal_grant
         and any(
@@ -681,17 +641,10 @@ def run_hand_step(context: Context) -> None:
         )
     ):
         print(
-            "[gambit] scoring: 独角之冠的随机印记结果需要卡牌印记状态，"
-            "未纳入确定性估值。",
+            "[gambit] 提示：独角之冠随机印记结果未计入确定性估值",
             flush=True,
         )
         state.warned_seal_grant = True
-
-    if decision.kind is ActionKind.PLAY and decision.evaluation is not None:
-        print(
-            f"[gambit] scoring formula: {decision.evaluation.formula}",
-            flush=True,
-        )
 
     if decision.kind is ActionKind.STOP:
         raise RuntimeError("没有可执行的出牌/弃牌动作")
@@ -768,42 +721,27 @@ def _buy_current_shop(
         state = _read_shop_state_retry(controller, recognizer)
         decision = plan_shop_purchases(state)
         if not decision.item_indices:
-            print(
-                f"[gambit] shop: 无符合条件的可购买商品 ({decision.reason})",
-                flush=True,
-            )
             break
         item = state.items[decision.item_indices[0]]
         if not item.available or item.buy_box is None or item.price is None:
             break
+        _click(controller, *box_center(item.buy_box))
+        updated = _wait_for_purchase(
+            controller, recognizer, state.clues, item.index
+        )
+        tracked = scoring_state.record_purchase(item)
+        if tracked is None:
+            detail = "；未计入估值"
+        elif tracked.startswith(f"知情者 {item.name}"):
+            # Keep the concise tracking suffix only: （k46） or （k32，狡猾）.
+            detail = tracked[len(f"知情者 {item.name}"):]
+        else:
+            detail = f"；{tracked}"
         print(
-            f"[gambit] shop: 购买 {item.name} ({item.kind.value}) "
-            f"价格={item.price} 线索={state.clues}",
+            f"[gambit] 购买 {item.name} 价格={item.price} "
+            f"剩余线索={updated.clues}{detail}",
             flush=True,
         )
-        _click(controller, *box_center(item.buy_box))
-        _wait_for_purchase(controller, recognizer, state.clues, item.index)
-        tracked = scoring_state.record_purchase(item)
-        if tracked is not None:
-            print(f"[gambit] scoring: 记录本次购买 {tracked}", flush=True)
-        else:
-            known = (
-                match_known_informant(item.name)
-                if item.kind is ShopItemKind.INFORMANT
-                else None
-            )
-            if known is not None:
-                print(
-                    f"[gambit] scoring: 已购买知情者 {known.name}，"
-                    "但计分器尚未建模其效果，暂不计入出牌估值",
-                    flush=True,
-                )
-            else:
-                print(
-                    f"[gambit] scoring: 未识别的计分道具 {item.name!r}"
-                    f"（{item.kind.value}），暂不计入出牌估值",
-                    flush=True,
-                )
         purchases += 1
     return purchases
 
@@ -894,11 +832,9 @@ def run_shop_step(context: Context) -> None:
     scoring_state.record_round_end()
     state = _read_shop_state_retry(controller, recognizer)
     print(
-        "[gambit] shop "
-        f"clues={state.clues} informants={state.informants}/{state.informant_cap} "
-        f"seals={state.seals}/{state.seal_cap} "
-        f"scoring=[{scoring_state.describe()}] "
-        f"items={[(it.name, it.kind.value, it.price, it.available) for it in state.items]}",
+        f"[gambit] 商店 线索={state.clues} "
+        f"知情者={state.informants}/{state.informant_cap} "
+        f"火漆={state.seals}/{state.seal_cap}",
         flush=True,
     )
 
@@ -909,56 +845,29 @@ def run_shop_step(context: Context) -> None:
         if not should_reroll_shop(
             state, DEFAULT_SHOP_REROLL_THRESHOLD
         ):
-            if state.clues <= DEFAULT_SHOP_REROLL_THRESHOLD:
-                print(
-                    f"[gambit] shop: 线索={state.clues} 不大于 "
-                    f"{DEFAULT_SHOP_REROLL_THRESHOLD}，不再刷新",
-                    flush=True,
-                )
-            elif state.reroll_box is None:
-                print(
-                    "[gambit] shop: 未识别「更换」按钮，不再刷新",
-                    flush=True,
-                )
-            elif state.reroll_price is None:
-                print(
-                    "[gambit] shop: 未识别刷新价格，不再刷新",
-                    flush=True,
-                )
-            else:
-                print(
-                    f"[gambit] shop: 刷新价格={state.reroll_price} "
-                    f"高于/等于线索={state.clues}，不再刷新",
-                    flush=True,
-                )
             break
         if rerolls >= MAX_SHOP_REROLLS:
             print(
-                f"[gambit] shop: 已达到单店刷新上限 {MAX_SHOP_REROLLS} 次",
+                f"[gambit] 提示：达到单店刷新上限 {MAX_SHOP_REROLLS} 次",
                 flush=True,
             )
             break
         clues_before = state.clues
-        print(
-            f"[gambit] shop: 线索={clues_before} > "
-            f"{DEFAULT_SHOP_REROLL_THRESHOLD}，刷新商品 "
-            f"价格={state.reroll_price} 第 {rerolls + 1} 次",
-            flush=True,
-        )
         _click(controller, *box_center(state.reroll_box))
         refreshed = _wait_for_reroll(
             controller, recognizer, clues_before
         )
         if refreshed is None:
             print(
-                "[gambit] shop: 刷新未被确认（线索未减少），停止继续刷新",
+                "[gambit] 提示：刷新未确认，停止继续刷新",
                 flush=True,
             )
             break
         rerolls += 1
         scoring_state.record_reroll()
         print(
-            f"[gambit] shop: 刷新完成，线索={refreshed.clues}",
+            f"[gambit] 刷新 第{rerolls}次 线索 "
+            f"{clues_before}→{refreshed.clues}",
             flush=True,
         )
 
@@ -966,7 +875,7 @@ def run_shop_step(context: Context) -> None:
     if state.next_box is None:
         raise RuntimeError("商店界面未找到「下一回合」按钮")
     print(
-        f"[gambit] shop: 购买结束，剩余线索={state.clues}，点击下一回合",
+        f"[gambit] 商店结束 剩余线索={state.clues}",
         flush=True,
     )
     _click(controller, *box_center(state.next_box))

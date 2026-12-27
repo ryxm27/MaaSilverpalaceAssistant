@@ -18,18 +18,20 @@ CARD_TRIGGERS = frozenset(
 class InformantEffect:
     """One informant effect that the score calculator can model.
 
-    The semantics mirror the calculator on
+    The effect codes mirror the calculator on
     https://silverniawiki.com/zh-hans/scarlet-gambit (``G.know`` in its page
-    script).  ``trigger`` names the condition, ``effect`` is one of:
+    script); per-play hand containment is evaluated by the in-game hand-type
+    rules.  ``trigger`` names the condition, ``effect`` is one of:
 
     - ``"c"``: add ``value`` 传闻 (chips) per satisfied trigger
     - ``"m"``: add ``value`` 可信度 (mult) per satisfied trigger
     - ``"x"``: multiply 可信度 by ``value`` per satisfied trigger
     - ``"again"``: trigger the card's effects one additional time
     - ``"cm"``: add ``value`` 传闻 and ``extra_value`` 可信度 per card trigger
-    - ``"gc"`` / ``"gm"``: growing 传闻 / 可信度 addition; the base amount
-      grows by ``value`` each time the trigger has fired before.  The current
-      trigger uses ``value * (prior_triggers + 1)``.
+    - ``"gc"`` / ``"gm"``: self-growing 传闻 / 可信度 addition.  Each trigger
+      permanently adds ``value`` to the informant (until run end); every play
+      applies ``value * (prior_triggers + current_trigger_count)`` to all hand
+      types, even when the current hand does not meet the trigger condition.
     - ``"lc"``: add ``value`` 传闻 per level of the played hand type
     - ``"counter"``: adjust chips/mult/factor from run counters (see
       ``COUNTER_EFFECTS`` below)
@@ -55,6 +57,32 @@ class InformantEffect:
     @property
     def is_rule(self) -> bool:
         return self.trigger in RULE_TRIGGERS
+
+
+@dataclass(frozen=True)
+class InformantTrait:
+    """An extra trait attached to an informant (at most one per informant).
+
+    ``effect`` is one of:
+    - ``"chips"``: add ``value`` 传闻 once per play;
+    - ``"mult"``: add ``value`` 可信度 once per play;
+    - ``"multiplier"``: multiply 可信度 by ``value`` once per play;
+    - ``"cap"``: increase the informant slot cap (meta; HUD already shows it).
+    """
+
+    name: str
+    effect: str
+    value: float
+
+
+INFORMANT_TRAITS: Mapping[str, InformantTrait] = {
+    "恐惧": InformantTrait("恐惧", "chips", 50),
+    "狡猾": InformantTrait("狡猾", "mult", 10),
+    "愉悦": InformantTrait("愉悦", "multiplier", 1.5),
+    "狂热": InformantTrait("狂热", "cap", 1),
+}
+# Short alias for callers that already know the context is informants.
+TRAITS = INFORMANT_TRAITS
 
 
 # Canonical order of the reference calculator's 39 informants.  The reference
@@ -93,7 +121,7 @@ REFERENCE_INFORMANTS: tuple[InformantEffect, ...] = (
     InformantEffect(30, "顺与从", "line", "x", 3,
                     "打出的传闻包含连环类型：×3 可信度"),
     InformantEffect(61, "笼络", "band", "gc", 50,
-                    "连环且至少有 3 张同花色的传闻时：+50 传闻"),
+                    "若打出的传闻包含连环类型且有 3 张相同族色的传闻时，这名知情者获得 +50 传闻"),
     InformantEffect(14, "血亲之冠", "flush", "c", 60,
                     "打出的传闻包含同族类型：+60 传闻"),
     InformantEffect(9, "同乐之冠", "flush", "m", 10,
@@ -135,7 +163,7 @@ REFERENCE_INFORMANTS: tuple[InformantEffect, ...] = (
     InformantEffect(64, "弃子之冠", "off", "c", 20,
                     "计分时，每有 1 张不计分的传闻：+20 传闻"),
     InformantEffect(71, "稳定结构", "off2", "gm", 10,
-                    "计分时，恰好仅有 2 张传闻不参与计分：+10 可信度"),
+                    "计分时，若恰好仅有 2 张传闻不参与计分，这名知情者获得 +10 可信度"),
     InformantEffect(51, "公信之冠", "sum", "m", 2,
                     "将当前牌型等级总和 ×2 增加至可信度"),
     InformantEffect(24, "节俭", "drop", "c", 25,
@@ -165,7 +193,9 @@ class KnownInformant:
 
 
 # Extended whitelist entries with their public descriptions.  Their scoring /
-# runtime models are attached below by id.
+# runtime models are attached below by id.  The two Chaos-Insignia informants
+# (37 混沌之冠 and 39 混沌召唤) are intentionally excluded: Chaos-Insignia cards
+# have no rank or suit and break hand OCR.
 _EXTENDED_KNOWN: tuple[KnownInformant, ...] = (
     KnownInformant(23, '苦修', '8 则线索回合结束时，若剩余弃牌次数大于等于3次，这名知情者获得x0.3可信度'),
     KnownInformant(58, '好事之徒', '8 则线索，内幕交换 10,000 古董币，知名度 5 级每在桌边服务中更换一次商品，这名知情者获得 / +20传闻 / x0.1可信度'),
@@ -180,8 +210,6 @@ _EXTENDED_KNOWN: tuple[KnownInformant, ...] = (
     KnownInformant(52, '偏爱之冠', '7 则线索每打出4次双发类型传闻，提升1次双发类型等级'),
     KnownInformant(16, '火漆收藏家', '6 则线索每使用1枚火漆印章，这名知情者获得x0.1可信度'),
     KnownInformant(22, '背叛者', '6 则线索每弃掉1张人物传闻，这名知情者获得+5传闻'),
-    KnownInformant(37, '混沌之冠', '6 则线索牌组中每有1张混沌印记传闻 / +25传闻'),
-    KnownInformant(39, '混沌召唤', '6 则线索回合开始时，增加1张混沌印记传闻到牌组中'),
     KnownInformant(43, '职业酒客', '6 则线索，红藤漫游 18 级本局每饮用过1瓶拉格汽水，回合结束时获得1则秘密线索'),
     KnownInformant(65, '强盗', '6 则线索每摧毁一张传闻，该知情者获得+20传闻'),
     KnownInformant(67, '刺客', '6 则线索当前牌组每比完整牌组少1张 / +10可信度'),
@@ -203,7 +231,7 @@ _EXTENDED_KNOWN: tuple[KnownInformant, ...] = (
 )
 
 
-# Runtime/scoring specifications for the 33 informants outside the reference
+# Runtime/scoring specifications for the 31 informants outside the reference
 # calculator's 39 modeled ones.  Values are (trigger, effect, value, extra_value).
 _EXTENDED_SPECS: Mapping[int, tuple[str, str, Union[float, None], float]] = {
     # 苦修: rounds ended with 3+ Discards left -> 0.3 * count multiplier bonus.
@@ -212,8 +240,9 @@ _EXTENDED_SPECS: Mapping[int, tuple[str, str, Union[float, None], float]] = {
     58: ("always", "counter", None, 0),
     # 奸细: per destroyed face card -> 0.3 * count multiplier bonus.
     66: ("always", "counter", None, 0),
-    # 孤行之冠: +4 Integrity per played card that does not score.
-    56: ("off", "m", 4, 0),
+    # 孤行之冠: gains +4 Integrity per unscored played card; the accumulated
+    # bonus applies to every play.
+    56: ("off", "gm", 4, 0),
     # 独角之冠: High Card grants random seals (seal state required).
     57: ("high_card", "seal_grant", None, 0),
     # 全成就者: per distinct seal type in the starting deck -> factor.
@@ -232,10 +261,6 @@ _EXTENDED_SPECS: Mapping[int, tuple[str, str, Union[float, None], float]] = {
     16: ("always", "counter", None, 0),
     # 背叛者: per discarded face card -> +5 chips each play.
     22: ("always", "counter", None, 0),
-    # 混沌之冠: per Chaos-seal card in deck -> +25 chips each play.
-    37: ("always", "counter", None, 0),
-    # 混沌召唤: adds one Chaos card to the deck at round start (meta).
-    39: ("round_start", "meta", None, 0),
     # 职业酒客: +1 Insider Info per Lager drunk (money only).
     43: ("meta", "meta", None, 0),
     # 强盗: per destroyed card -> +20 chips each play.
@@ -256,9 +281,11 @@ _EXTENDED_SPECS: Mapping[int, tuple[str, str, Union[float, None], float]] = {
     17: ("meta", "meta", None, 0),
     # 平民史观: money when discarding 2+ sealed cards at once.
     25: ("meta", "meta", None, 0),
-    # 节律之冠: growing +15 chips on Straight hands.
+    # 节律之冠: gains +15 chips per Straight-containing play; the accumulated
+    # bonus applies to every play.
     28: ("line", "gc", 15, 0),
-    # 双射之冠: growing +8 Integrity on Pair-containing hands.
+    # 双射之冠: gains +8 Integrity per Pair-containing play; the accumulated
+    # bonus applies to every play.
     54: ("pair", "gm", 8, 0),
     # 两面派: per one-Play round win -> 0.1 * count multiplier bonus.
     55: ("always", "counter", None, 0),
@@ -293,7 +320,7 @@ EXTENDED_INFORMANTS: tuple[InformantEffect, ...] = tuple(
     for known in _EXTENDED_KNOWN
 )
 
-# All 72 modeled informants: the reference 39 first (preserving its scoring
+# All 70 modeled informants: the reference 39 first (preserving its scoring
 # order), then the extended whitelist entries.
 INFORMANTS: tuple[InformantEffect, ...] = (
     REFERENCE_INFORMANTS + EXTENDED_INFORMANTS
@@ -308,6 +335,14 @@ INFORMANT_BY_NAME: Mapping[str, InformantEffect] = {
 _CATALOG_INDEX: Mapping[int, int] = {
     informant.id: index for index, informant in enumerate(INFORMANTS)
 }
+
+# Known informants intentionally excluded from modeling and from the shop
+# purchase whitelist.  Their effects depend on Chaos-Insignia cards, which
+# have no rank/suit and make hand OCR unreliable.
+EXCLUDED_INFORMANTS: tuple[KnownInformant, ...] = (
+    KnownInformant(37, '混沌之冠', '6 则线索牌组中每有1张混沌印记传闻 / +25传闻'),
+    KnownInformant(39, '混沌召唤', '6 则线索回合开始时，增加1张混沌印记传闻到牌组中'),
+)
 
 UNMODELED_INFORMANTS: tuple[KnownInformant, ...] = ()
 
@@ -333,11 +368,10 @@ class CounterEffect:
 # - 66 奸细: run face cards destroyed
 # - 69 全成就者: distinct seal types in the starting deck
 # - 38 博爱: cards added to the deck
-# - 44 蛰伏者: pairs of sealed cards in the deck (sealed_cards // 2)
+# - 44 蛰伏者: pairs of sealed cards in the deck (manual counter)
 # - 47 吞噬之冠: run seals devoured
 # - 16 火漆收藏家: run Wax Seals used
 # - 22 背叛者: run face cards discarded
-# - 37 混沌之冠: Chaos-seal cards in the deck
 # - 65 强盗: run cards destroyed
 # - 67 刺客: cards missing from the full 52-card deck
 # - 68 投机者: run Chance Insignia triggers
@@ -352,16 +386,14 @@ COUNTER_EFFECTS: Mapping[int, CounterEffect] = {
     47: CounterEffect(47, mult_factor_per=0.1),
     16: CounterEffect(16, mult_factor_per=0.1),
     22: CounterEffect(22, chips_per=5),
-    37: CounterEffect(37, chips_per=25),
     65: CounterEffect(65, chips_per=20),
     67: CounterEffect(67, mult_per=10),
     68: CounterEffect(68, mult_factor_per=0.2),
     55: CounterEffect(55, mult_factor_per=0.1),
 }
 
-# Complete 72-informant catalog from the reference page.  This is the shop
-# purchase whitelist: informants missing from it have unknown effects and are
-# skipped rather than bought blindly.
+# Modeled informant whitelist.  Chaos-Insignia informants 37/39 are excluded
+# (see EXCLUDED_INFORMANTS); all other modeled entries are purchasable.
 KNOWN_INFORMANTS: tuple[KnownInformant, ...] = tuple(
     KnownInformant(
         informant.id,
@@ -386,6 +418,38 @@ def _normalize_informant_text(text: str) -> str:
     return "".join(
         char for char in text if char not in _IGNORED_NAME_CHARS
     )
+
+
+def match_informant_trait(text: str) -> Union[InformantTrait, None]:
+    """Find the first trait name (恐惧/狡猾/愉悦/狂热) in OCR text."""
+    cleaned = _normalize_informant_text(text)
+    if not cleaned:
+        return None
+    hits = [
+        (cleaned.find(name), trait)
+        for name, trait in INFORMANT_TRAITS.items()
+        if name in cleaned
+    ]
+    if not hits:
+        return None
+    return min(hits, key=lambda item: item[0])[1]
+
+
+def resolve_informant_trait(
+    ref: Union[InformantTrait, str],
+) -> InformantTrait:
+    """Resolve an exact trait name (or trait-like OCR text) to its model."""
+    if isinstance(ref, InformantTrait):
+        return ref
+    if isinstance(ref, str):
+        cleaned = _normalize_informant_text(ref)
+        trait = INFORMANT_TRAITS.get(cleaned)
+        if trait is not None:
+            return trait
+        trait = match_informant_trait(ref)
+        if trait is not None:
+            return trait
+    raise KeyError(f"unknown informant trait: {ref!r}")
 
 
 def _is_subsequence(needle: str, haystack: str) -> bool:
